@@ -22,6 +22,8 @@ Match ceremony to task weight — never over-engineer a quick update, never unde
 
 Read the matching archetype file under `references/archetypes/` when building a `full`-mode graph. For exact JSON schema and batch `edit` operations, read `references/schema.md`.
 
+> **Graph Language Rule (Mandatory)**: LogicGraph is a human thinking and alignment tool. Always author all graph content (`title`, frame titles, node `caption`/`body`, edge `label`, `constraints`, `agent_notes`, and outlines) in **the user's conversation language** (e.g., Chinese when the user communicates in Chinese), **even when the target paper or document will be written in English**. Only write the graph in English if the user explicitly requests an English graph. Set `--language zh` for Chinese graphs so the outline, Mermaid labels, and interactive HTML viewer render in Chinese.
+
 ## 2. Locate the Engine CLI
 
 `scripts/logic_graph.py` sits inside this skill's directory (zero third-party dependencies; Python 3 stdlib only). Resolve its absolute path from the directory containing this `SKILL.md` (hereafter `<LG>`):

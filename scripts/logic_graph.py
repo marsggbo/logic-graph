@@ -752,6 +752,55 @@ def _is_cjk_text(text: str) -> bool:
     return any("\u3000" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in text)
 
 
+def _is_zh_doc(doc: dict[str, Any]) -> bool:
+    lang = str(doc.get("metadata", {}).get("language", "")).strip().lower()
+    if lang.startswith("zh"):
+        return True
+    if lang.startswith("en"):
+        return False
+    sample = str(doc.get("title", "")) + " " + " ".join(str(n.get("caption", "")) for n in doc.get("nodes", [])[:5])
+    return _is_cjk_text(sample)
+
+
+ZH_NODE_KINDS = {
+    "claim": "核心论点",
+    "evidence": "证据",
+    "context": "背景",
+    "problem": "问题",
+    "solution": "方案",
+    "counter": "反例/风险",
+    "question": "关键疑问",
+    "action": "行动项",
+    "metric": "量化指标",
+    "conclusion": "结论",
+}
+
+ZH_STATUSES = {
+    "draft": "草稿",
+    "verified": "已验证",
+    "needs_evidence": "缺证据",
+    "weak_logic": "逻辑薄弱",
+    "todo": "待补",
+}
+
+ZH_EDGE_KINDS = {
+    "support": "支撑",
+    "oppose": "反驳",
+    "infer": "推导",
+    "qualify": "限定",
+    "define": "定义",
+    "sequence": "顺承",
+    "associate": "关联",
+}
+
+ZH_NOTE_SLOTS = {
+    "evidence": "证据",
+    "critique": "审稿意见",
+    "source": "来源",
+    "todo": "待办",
+}
+
+
 def analyze_and_project(doc: dict[str, Any]) -> dict[str, Any]:
     """Compute deterministic hierarchical reading order + full structural & semantic lint."""
     frames, nodes, edges, constraints = _index_graph(doc)
@@ -1360,23 +1409,33 @@ def render_projection(
         return f"# {title}\n\n" + "\n\n---\n\n".join(page_blocks) + "\n"
 
     # outline or skeleton
+    zh = _is_zh_doc(doc)
     lines.append(f"# {title}")
     meta = doc.get("metadata", {})
-    meta_bits = [f"Archetype: `{doc.get('archetype')}`", f"Mode: `{doc.get('mode')}`", f"Rev: `v{doc.get('revision')}`"]
-    if meta.get("audience"):
-        meta_bits.append(f"Audience: {meta['audience']}")
-    if meta.get("goal"):
-        meta_bits.append(f"Goal: {meta['goal']}")
+    if zh:
+        meta_bits = [f"文体: `{doc.get('archetype')}`", f"模式: `{doc.get('mode')}`", f"版本: `v{doc.get('revision')}`"]
+        if meta.get("audience"):
+            meta_bits.append(f"目标读者: {meta['audience']}")
+        if meta.get("goal"):
+            meta_bits.append(f"核心目标: {meta['goal']}")
+    else:
+        meta_bits = [f"Archetype: `{doc.get('archetype')}`", f"Mode: `{doc.get('mode')}`", f"Rev: `v{doc.get('revision')}`"]
+        if meta.get("audience"):
+            meta_bits.append(f"Audience: {meta['audience']}")
+        if meta.get("goal"):
+            meta_bits.append(f"Goal: {meta['goal']}")
     lines.append("> " + " | ".join(meta_bits))
     lines.append("")
 
     # Constraints header
     constraints = doc.get("constraints", [])
     if constraints:
-        lines.append("## Active Constraints")
+        lines.append("## 生效约束清单" if zh else "## Active Constraints")
         for c in constraints:
-            sat = ", ".join(c.get("satisfied_by", [])) or "UNBOUND"
-            lines.append(f"- **[{c.get('priority', 'must').upper()}]** `{c['id']}`: {c.get('text')} _(bound: {sat})_")
+            sat = ", ".join(c.get("satisfied_by", [])) or ("未绑定" if zh else "UNBOUND")
+            prio_lbl = {"must": "必须", "should": "建议", "avoid": "避免"}.get(c.get("priority", "must"), c.get("priority", "must")) if zh else c.get("priority", "must").upper()
+            bound_lbl = "已承接节点" if zh else "bound"
+            lines.append(f"- **[{prio_lbl}]** `{c['id']}`: {c.get('text')} _({bound_lbl}: {sat})_")
         lines.append("")
 
     def anchor(nid: str) -> str:
@@ -1384,7 +1443,7 @@ def render_projection(
 
     for p_idx, page in enumerate(analysis["pages"]):
         if len(analysis["pages"]) > 1:
-            lines.append(f"## Component {p_idx + 1}")
+            lines.append(f"## 独立分支 {p_idx + 1}" if zh else f"## Component {p_idx + 1}")
             lines.append("")
         cur_frames: list[str] = []
         for step_idx, piece in enumerate(page["pieces"], 1):
@@ -1397,7 +1456,7 @@ def render_projection(
                     fid = fp[depth]
                     fobj = frames.get(fid, {})
                     hashes = "#" * min(depth + 2, 6)
-                    badge = " [cluster]" if fobj.get("kind") == "cluster" else ""
+                    badge = (" [论证组]" if zh else " [cluster]") if fobj.get("kind") == "cluster" else ""
                     lines.append(f"{hashes} {fobj.get('title', fid)}{badge} (`{fid}`)")
                     if fobj.get("summary"):
                         lines.append(f"_{fobj['summary']}_")
@@ -1405,55 +1464,64 @@ def render_projection(
                 cur_frames = fp
 
             nid = piece["node_id"]
-            status_tag = piece["status"]
+            kind_lbl = ZH_NODE_KINDS.get(piece["kind"], piece["kind"]) if zh else piece["kind"]
+            status_tag = ZH_STATUSES.get(piece["status"], piece["status"]) if zh else piece["status"]
             lock_tag = " 🔒" if piece["locked"] else ""
             if fmt == "skeleton":
                 lines.append(anchor(nid))
-                lines.append(f"### {piece['caption'] or nid} (`{nid}` · {piece['kind']} · {status_tag}{lock_tag})")
+                lines.append(f"### {piece['caption'] or nid} (`{nid}` · {kind_lbl} · {status_tag}{lock_tag})")
                 if piece["incoming_flow"]:
                     trans = ", ".join(
-                        f"← `{e['from']}` ({e['kind']}{': ' + e['label'] if e['label'] else ''})"
+                        f"← `{e['from']}` ({(ZH_EDGE_KINDS.get(e['kind'], e['kind']) if zh else e['kind'])}{': ' + e['label'] if e['label'] else ''})"
                         for e in piece["incoming_flow"]
                     )
-                    lines.append(f"- **Transition**: {trans}")
-                lines.append(f"- **Core Claim / Point**: {piece['body'] or '(expand here)'}")
+                    lines.append(f"- **{'逻辑衔接' if zh else 'Transition'}**: {trans}")
+                lines.append(f"- **{'核心论点/内容' if zh else 'Core Claim / Point'}**: {piece['body'] or ('(在此展开)' if zh else '(expand here)')}")
                 for r in piece.get("references", []):
-                    lines.append(f"- **[EVIDENCE `{r['node_id']}`]**: {r['text']}")
+                    lines.append(f"- **[{'证据' if zh else 'EVIDENCE'} `{r['node_id']}`]**: {r['text']}")
                 for note in piece.get("agent_notes", []):
-                    src = f" _(source: {note['source']})_" if note.get("source") else ""
-                    lines.append(f"- **[{note['slot'].upper()}]**: {note['text']}{src}")
+                    src = f" _({'来源' if zh else 'source'}: {note['source']})_" if note.get("source") else ""
+                    slot_lbl = ZH_NOTE_SLOTS.get(note["slot"], note["slot"]) if zh else note["slot"].upper()
+                    lines.append(f"- **[{slot_lbl}]**: {note['text']}{src}")
                 if piece.get("author_note"):
-                    lines.append(f"- **[AUTHOR NOTE 🔒]**: {piece['author_note']}")
+                    lines.append(f"- **[{'作者批注 🔒' if zh else 'AUTHOR NOTE 🔒'}]**: {piece['author_note']}")
                 lines.append("")
             else:
                 trans = ""
                 if piece["incoming_flow"]:
                     trans_bits = [
-                        f"`{e['from']}` --{e['kind']}{':' + e['label'] if e['label'] else ''}-->"
+                        f"`{e['from']}` --{(ZH_EDGE_KINDS.get(e['kind'], e['kind']) if zh else e['kind'])}{':' + e['label'] if e['label'] else ''}-->"
                         for e in piece["incoming_flow"]
                     ]
-                    trans = " | from " + ", ".join(trans_bits)
+                    trans = (" | 承接自 " if zh else " | from ") + ", ".join(trans_bits)
                 lines.append(
-                    f"{step_idx}. **`{nid}` [{piece['kind']}/{status_tag}{lock_tag}] {piece['caption']}**{trans}"
+                    f"{step_idx}. **`{nid}` [{kind_lbl}/{status_tag}{lock_tag}] {piece['caption']}**{trans}"
                 )
                 if piece["body"]:
                     lines.append(f"   - {piece['body']}")
                 for r in piece.get("references", []):
-                    lbl = f" ({r['label']})" if r.get("label") else ""
-                    lines.append(f"   - 📎 Evidence `{r['node_id']}`{lbl}: {r['text']}")
+                    lbl = f"（{r['label']}）" if (zh and r.get("label")) else (f" ({r['label']})" if r.get("label") else "")
+                    lines.append(f"   - 📎 {'证据' if zh else 'Evidence'} `{r['node_id']}`{lbl}: {r['text']}")
                 for note in piece.get("agent_notes", []):
                     src = f" [{note['source']}]" if note.get("source") else ""
-                    lines.append(f"   - 📝 {note['slot']}: {note['text']}{src}")
+                    slot_lbl = ZH_NOTE_SLOTS.get(note["slot"], note["slot"]) if zh else note["slot"]
+                    lines.append(f"   - 📝 {slot_lbl}: {note['text']}{src}")
                 if piece.get("author_note"):
-                    lines.append(f"   - 🔒 Author note: {piece['author_note']}")
+                    lines.append(f"   - 🔒 {'作者批注' if zh else 'Author note'}: {piece['author_note']}")
         lines.append("")
 
     # Lint summary footer
     s = analysis["summary"]
-    lines.append(
-        f"---\n**Lint Readiness**: `{s['readiness_score']}/100` "
-        f"(errors: {s['errors']}, warnings: {s['warnings']}, infos: {s['infos']})"
-    )
+    if zh:
+        lines.append(
+            f"---\n**逻辑体检就绪度**: `{s['readiness_score']}/100` "
+            f"（错误: {s['errors']}，警告: {s['warnings']}，提示: {s['infos']}）"
+        )
+    else:
+        lines.append(
+            f"---\n**Lint Readiness**: `{s['readiness_score']}/100` "
+            f"(errors: {s['errors']}, warnings: {s['warnings']}, infos: {s['infos']})"
+        )
     if analysis["issues"]:
         for iss in analysis["issues"]:
             oid = f" `{iss['object_id']}`" if iss.get("object_id") else ""
@@ -1493,6 +1561,7 @@ def _mermaid_node_decl(node: dict[str, Any]) -> str:
 
 
 def render_mermaid(doc: dict[str, Any], direction: str = "TD") -> str:
+    zh = _is_zh_doc(doc)
     lines: list[str] = [f"flowchart {direction}"]
     frames = doc.get("frames", [])
     nodes = doc.get("nodes", [])
@@ -1527,10 +1596,11 @@ def render_mermaid(doc: dict[str, Any], direction: str = "TD") -> str:
         src, dst = _effective_endpoints(e)
         role = e.get("text_role", "flow")
         ekind = e.get("kind", "infer")
+        ekind_lbl = ZH_EDGE_KINDS.get(ekind, ekind) if zh else ekind
         lbl_parts: list[str] = []
         if e.get("order"):
             lbl_parts.append(f"#{e['order']}")
-        lbl_parts.append(ekind)
+        lbl_parts.append(ekind_lbl)
         if e.get("label"):
             lbl_parts.append(_mermaid_escape(e["label"], 24))
         lbl = " ".join(lbl_parts)

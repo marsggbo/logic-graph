@@ -163,19 +163,68 @@ def compute_layout(doc: dict[str, Any], analysis: dict[str, Any]) -> dict[str, A
     }
 
 
+def _is_zh_doc(doc: dict[str, Any]) -> bool:
+    lang = str(doc.get("metadata", {}).get("language", "")).strip().lower()
+    if lang.startswith("zh"):
+        return True
+    if lang.startswith("en"):
+        return False
+    sample = str(doc.get("title", "")) + " " + " ".join(str(n.get("caption", "")) for n in doc.get("nodes", [])[:5])
+    return any("\u3000" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in sample)
+
+
 def render_html_viewer(doc: dict[str, Any], analysis: dict[str, Any], outline_md: str) -> str:
     layout = compute_layout(doc, analysis)
+    is_zh = _is_zh_doc(doc)
     payload = {
         "doc": doc,
         "analysis": analysis,
         "layout": layout,
         "outline_md": outline_md,
+        "is_zh": is_zh,
     }
     payload_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    page_title = html.escape(doc.get("title") or "LogicGraph Viewer")
+    page_title = html.escape(doc.get("title") or ("逻辑图视图" if is_zh else "LogicGraph Viewer"))
+    html_lang = "zh-CN" if is_zh else "en"
+
+    ui = (
+        {
+            "search": "搜索节点 ID / 标题 / 内容...",
+            "all": "全部",
+            "verified": "已验证",
+            "needs_evidence": "缺证据",
+            "weak_logic": "逻辑薄弱",
+            "draft": "草稿",
+            "todo": "待补",
+            "fit": "自适应",
+            "flow": "━━ 主线叙事",
+            "ref": "╌╌▶ 证据挂载",
+            "tab_inspector": "节点详情",
+            "tab_lint": "逻辑体检",
+            "tab_constraints": "约束追踪",
+            "tab_outline": "大纲预览",
+        }
+        if is_zh
+        else {
+            "search": "Search id / caption / body...",
+            "all": "All",
+            "verified": "Verified",
+            "needs_evidence": "Needs Evidence",
+            "weak_logic": "Weak Logic",
+            "draft": "Draft",
+            "todo": "Todo",
+            "fit": "Fit",
+            "flow": "━━ flow",
+            "ref": "╌╌▶ reference (evidence)",
+            "tab_inspector": "Inspector",
+            "tab_lint": "Lint",
+            "tab_constraints": "Constraints",
+            "tab_outline": "Outline",
+        }
+    )
 
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -273,13 +322,13 @@ def render_html_viewer(doc: dict[str, Any], analysis: dict[str, Any], outline_md
     <span id="hdr-score" class="pill"></span>
   </div>
   <div class="controls">
-    <input type="search" id="search" placeholder="Search id / caption / body..." />
-    <button data-filter="all" class="active">All</button>
-    <button data-filter="verified">Verified</button>
-    <button data-filter="needs_evidence">Needs Evidence</button>
-    <button data-filter="weak_logic">Weak Logic</button>
-    <button data-filter="draft">Draft</button>
-    <button id="btn-fit">Fit</button>
+    <input type="search" id="search" placeholder="{ui['search']}" />
+    <button data-filter="all" class="active">{ui['all']}</button>
+    <button data-filter="verified">{ui['verified']}</button>
+    <button data-filter="needs_evidence">{ui['needs_evidence']}</button>
+    <button data-filter="weak_logic">{ui['weak_logic']}</button>
+    <button data-filter="draft">{ui['draft']}</button>
+    <button id="btn-fit">{ui['fit']}</button>
   </div>
 </header>
 <main>
@@ -296,21 +345,21 @@ def render_html_viewer(doc: dict[str, Any], analysis: dict[str, Any], outline_md
       <g id="viewport"></g>
     </svg>
     <div class="legend">
-      <span><i class="dot" style="background:#10b981"></i>verified</span>
-      <span><i class="dot" style="background:#f59e0b"></i>needs_evidence</span>
-      <span><i class="dot" style="background:#ef4444"></i>weak_logic</span>
-      <span><i class="dot" style="background:#3b82f6"></i>draft</span>
-      <span><i class="dot" style="background:#8b5cf6"></i>todo</span>
-      <span>━━ flow</span>
-      <span style="color:#0d9488">╌╌▶ reference (evidence)</span>
+      <span><i class="dot" style="background:#10b981"></i>{ui['verified']}</span>
+      <span><i class="dot" style="background:#f59e0b"></i>{ui['needs_evidence']}</span>
+      <span><i class="dot" style="background:#ef4444"></i>{ui['weak_logic']}</span>
+      <span><i class="dot" style="background:#3b82f6"></i>{ui['draft']}</span>
+      <span><i class="dot" style="background:#8b5cf6"></i>{ui['todo']}</span>
+      <span>{ui['flow']}</span>
+      <span style="color:#0d9488">{ui['ref']}</span>
     </div>
   </div>
   <aside>
     <div class="tabs">
-      <div class="tab active" data-tab="inspector">Inspector</div>
-      <div class="tab" data-tab="lint">Lint (<span id="lint-cnt">0</span>)</div>
-      <div class="tab" data-tab="constraints">Constraints (<span id="con-cnt">0</span>)</div>
-      <div class="tab" data-tab="outline">Outline</div>
+      <div class="tab active" data-tab="inspector">{ui['tab_inspector']}</div>
+      <div class="tab" data-tab="lint">{ui['tab_lint']} (<span id="lint-cnt">0</span>)</div>
+      <div class="tab" data-tab="constraints">{ui['tab_constraints']} (<span id="con-cnt">0</span>)</div>
+      <div class="tab" data-tab="outline">{ui['tab_outline']}</div>
     </div>
     <div id="side-body"></div>
   </aside>
@@ -320,8 +369,31 @@ const DATA = {payload_json};
 const doc = DATA.doc;
 const analysis = DATA.analysis;
 const layout = DATA.layout;
+const ZH = !!DATA.is_zh;
 const nodesById = Object.fromEntries((doc.nodes || []).map(n => [n.id, n]));
 const framesById = Object.fromEntries((doc.frames || []).map(f => [f.id, f]));
+
+const KIND_LBL = ZH ? {{
+  claim: '核心论点', evidence: '证据', context: '背景', problem: '核心问题',
+  solution: '设计方案', counter: '反例/风险', question: '关键疑问',
+  action: '行动项', metric: '量化指标', conclusion: '结论'
+}} : {{}};
+const STATUS_LBL = ZH ? {{
+  verified: '已验证', needs_evidence: '缺证据', weak_logic: '逻辑薄弱', draft: '草稿', todo: '待补'
+}} : {{}};
+const EDGE_LBL = ZH ? {{
+  support: '支撑', oppose: '反驳', infer: '推导', qualify: '限定',
+  define: '定义', sequence: '顺承', associate: '关联'
+}} : {{}};
+const ROLE_LBL = ZH ? {{ flow: '主线', reference: '证据挂载' }} : {{}};
+const SLOT_LBL = ZH ? {{ evidence: '证据', critique: '审稿意见', source: '来源', todo: '待办' }} : {{}};
+const PRIO_LBL = ZH ? {{ must: '必须', should: '建议', avoid: '避免' }} : {{}};
+const kLbl = k => KIND_LBL[k] || String(k || '').toUpperCase();
+const sLbl = s => STATUS_LBL[s] || String(s || '');
+const eLbl = k => EDGE_LBL[k] || String(k || 'infer');
+const rLbl = r => ROLE_LBL[r] || String(r || 'flow');
+const slotLbl = s => SLOT_LBL[s] || String(s || '');
+const pLbl = p => PRIO_LBL[p] || String(p || '').toUpperCase();
 
 const STATUS_STYLE = {{
   verified: {{ fill: '#ecfdf5', stroke: '#10b981', badge: '#059669' }},
@@ -438,7 +510,7 @@ function renderGraph() {{
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
     const lblParts = [];
     if (e.order) lblParts.push('#' + e.order);
-    lblParts.push(e.kind || 'infer');
+    lblParts.push(eLbl(e.kind || 'infer'));
     if (e.label) lblParts.push(e.label);
     const t = el('text', {{ x: mx, y: my - 4, 'text-anchor': 'middle', class: 'edge-label' }});
     t.textContent = lblParts.join(' · ').slice(0, 28);
@@ -456,7 +528,7 @@ function renderGraph() {{
     }}, g);
     // Header pill: kind + id
     const meta = el('text', {{ x: pos.x + 10, y: pos.y + 18, fill: st.badge, 'font-size': 10.5, 'font-weight': 700 }}, g);
-    meta.textContent = `${{n.kind.toUpperCase()}} · ${{n.id}}${{n.locked ? ' 🔒' : ''}}`;
+    meta.textContent = `${{kLbl(n.kind)}} · ${{n.id}}${{n.locked ? ' 🔒' : ''}}`;
 
     // Caption (2-line wrap via foreignObject)
     const fo = el('foreignObject', {{ x: pos.x + 10, y: pos.y + 24, width: pos.w - 20, height: pos.h - 30 }}, g);
@@ -491,7 +563,7 @@ function renderSide() {{
   if (activeTab === 'inspector') {{
     const n = nodesById[selectedId];
     if (!n) {{
-      box.innerHTML = '<div style="color:#64748b">Click any node in the graph to inspect details, evidence, and relations.</div>';
+      box.innerHTML = `<div style="color:#64748b">${{ZH ? '点击左侧任意节点查看详细论证、证据与关联边。' : 'Click any node in the graph to inspect details, evidence, and relations.'}}</div>`;
       return;
     }}
     const incoming = (doc.edges || []).filter(e => (e.direction === 'reverse' ? e.from : e.to) === n.id);
@@ -499,43 +571,45 @@ function renderSide() {{
     const boundConstraints = (doc.constraints || []).filter(c => (c.satisfied_by || []).includes(n.id));
     let htmlStr = `
       <div class="card">
-        <div class="label">${{esc(n.kind)}} · ${{esc(n.id)}} · ${{esc(n.status)}}${{n.locked ? ' · 🔒 LOCKED' : ''}}</div>
+        <div class="label">${{esc(kLbl(n.kind))}} · ${{esc(n.id)}} · ${{esc(sLbl(n.status))}}${{n.locked ? (ZH ? ' · 🔒 已锁定' : ' · 🔒 LOCKED') : ''}}</div>
         <div style="font-size:15px;font-weight:700;margin-bottom:6px">${{esc(n.caption)}}</div>
-        <div style="white-space:pre-wrap;color:#334155">${{esc(n.body || '(no body text)')}}</div>
-        ${{n.frame ? `<div style="margin-top:8px;font-size:11.5px;color:#64748b">Frame: <code>${{esc(n.frame)}}</code> (${{esc(framesById[n.frame]?.title || '')}})</div>` : ''}}
+        <div style="white-space:pre-wrap;color:#334155">${{esc(n.body || (ZH ? '（暂无详细说明）' : '(no body text)'))}}</div>
+        ${{n.frame ? `<div style="margin-top:8px;font-size:11.5px;color:#64748b">${{ZH ? '所属章节' : 'Frame'}}: <code>${{esc(n.frame)}}</code>（${{esc(framesById[n.frame]?.title || '')}}）</div>` : ''}}
       </div>`;
     if (n.author_note) {{
-      htmlStr += `<div class="card author"><div class="label">🔒 Author Note (Protected)</div><div>${{esc(n.author_note)}}</div></div>`;
+      htmlStr += `<div class="card author"><div class="label">${{ZH ? '🔒 作者批注（只读保护）' : '🔒 Author Note (Protected)'}}</div><div>${{esc(n.author_note)}}</div></div>`;
     }}
     if (n.agent_notes && n.agent_notes.length) {{
-      htmlStr += `<div class="card"><div class="label">Agent Notes (${{n.agent_notes.length}})</div>` +
-        n.agent_notes.map(nt => `<div style="margin-bottom:6px"><b>[${{esc(nt.slot)}}]</b> ${{esc(nt.text)}}${{nt.source ? ` <span style="color:#64748b">(${{esc(nt.source)}})</span>` : ''}}</div>`).join('') + `</div>`;
+      htmlStr += `<div class="card"><div class="label">${{ZH ? '证据与审稿笔记' : 'Agent Notes'}} (${{n.agent_notes.length}})</div>` +
+        n.agent_notes.map(nt => `<div style="margin-bottom:6px"><b>[${{esc(slotLbl(nt.slot))}}]</b> ${{esc(nt.text)}}${{nt.source ? ` <span style="color:#64748b">（${{esc(nt.source)}}）</span>` : ''}}</div>`).join('') + `</div>`;
     }}
     if (incoming.length || outgoing.length) {{
-      htmlStr += `<div class="card"><div class="label">Relations</div>`;
+      htmlStr += `<div class="card"><div class="label">${{ZH ? '逻辑关联边' : 'Relations'}}</div>`;
       if (incoming.length) {{
-        htmlStr += `<div style="margin-bottom:6px"><b>Incoming:</b><br/>` + incoming.map(e => {{
+        htmlStr += `<div style="margin-bottom:6px"><b>${{ZH ? '上游来源（入边）：' : 'Incoming:'}}</b><br/>` + incoming.map(e => {{
           const s = e.direction === 'reverse' ? e.to : e.from;
-          return `<a class="node-link" onclick="focusNode('${{esc(s)}}')">← ${{esc(s)}} (${{esc(e.kind)}}/${{esc(e.text_role)}})</a>`;
+          const cap = nodesById[s]?.caption ? ` · ${{nodesById[s].caption.slice(0, 14)}}` : '';
+          return `<a class="node-link" onclick="focusNode('${{esc(s)}}')">← ${{esc(s)}}${{esc(cap)}}（${{esc(eLbl(e.kind))}}/${{esc(rLbl(e.text_role))}}）</a>`;
         }}).join('') + `</div>`;
       }}
       if (outgoing.length) {{
-        htmlStr += `<div><b>Outgoing:</b><br/>` + outgoing.map(e => {{
+        htmlStr += `<div><b>${{ZH ? '下游去向（出边）：' : 'Outgoing:'}}</b><br/>` + outgoing.map(e => {{
           const d = e.direction === 'reverse' ? e.from : e.to;
-          return `<a class="node-link" onclick="focusNode('${{esc(d)}}')">→ ${{esc(d)}} (${{esc(e.kind)}}/${{esc(e.text_role)}}${{e.order ? ' #' + e.order : ''}})</a>`;
+          const cap = nodesById[d]?.caption ? ` · ${{nodesById[d].caption.slice(0, 14)}}` : '';
+          return `<a class="node-link" onclick="focusNode('${{esc(d)}}')">→ ${{esc(d)}}${{esc(cap)}}（${{esc(eLbl(e.kind))}}/${{esc(rLbl(e.text_role))}}${{e.order ? ' #' + e.order : ''}}）</a>`;
         }}).join('') + `</div>`;
       }}
       htmlStr += `</div>`;
     }}
     if (boundConstraints.length) {{
-      htmlStr += `<div class="card"><div class="label">Satisfies Constraints</div>` +
-        boundConstraints.map(c => `<div><b>[${{esc(c.priority.toUpperCase())}}]</b> ${{esc(c.text)}}</div>`).join('') + `</div>`;
+      htmlStr += `<div class="card"><div class="label">${{ZH ? '承接的约束条件' : 'Satisfies Constraints'}}</div>` +
+        boundConstraints.map(c => `<div><b>[${{esc(pLbl(c.priority))}}]</b> ${{esc(c.text)}}</div>`).join('') + `</div>`;
     }}
     box.innerHTML = htmlStr;
   }} else if (activeTab === 'lint') {{
     const issues = analysis.issues || [];
     if (!issues.length) {{
-      box.innerHTML = '<div class="card" style="background:#ecfdf5;border-color:#86efac"><b>All checks passed!</b> No structural or evidence issues detected.</div>';
+      box.innerHTML = `<div class="card" style="background:#ecfdf5;border-color:#86efac"><b>${{ZH ? '逻辑体检全部通过！' : 'All checks passed!'}}</b> ${{ZH ? '未发现环路、断层、无证据论断或未覆盖约束。' : 'No structural or evidence issues detected.'}}</div>`;
       return;
     }}
     box.innerHTML = issues.map(iss => {{
@@ -549,15 +623,15 @@ function renderSide() {{
   }} else if (activeTab === 'constraints') {{
     const cons = doc.constraints || [];
     if (!cons.length) {{
-      box.innerHTML = '<div style="color:#64748b">No constraints recorded yet.</div>';
+      box.innerHTML = `<div style="color:#64748b">${{ZH ? '暂无约束记录。' : 'No constraints recorded yet.'}}</div>`;
       return;
     }}
     box.innerHTML = cons.map(c => {{
-      const links = (c.satisfied_by || []).map(id => `<a class="node-link" onclick="focusNode('${{esc(id)}}')">${{esc(id)}}</a>`).join('') || '<span style="color:#dc2626;font-weight:600">UNBOUND</span>';
+      const links = (c.satisfied_by || []).map(id => `<a class="node-link" onclick="focusNode('${{esc(id)}}')">${{esc(id)}}${{nodesById[id]?.caption ? ' · ' + esc(nodesById[id].caption.slice(0, 12)) : ''}}</a>`).join('') || `<span style="color:#dc2626;font-weight:600">${{ZH ? '未绑定' : 'UNBOUND'}}</span>`;
       return `<div class="card">
-        <div class="label">${{esc(c.priority)}} · ${{esc(c.id)}}${{c.locked ? ' 🔒' : ''}}</div>
+        <div class="label">${{esc(pLbl(c.priority))}} · ${{esc(c.id)}}${{c.locked ? ' 🔒' : ''}}</div>
         <div style="margin-bottom:6px">${{esc(c.text)}}</div>
-        <div style="font-size:12px">Bound: ${{links}}</div>
+        <div style="font-size:12px">${{ZH ? '承接节点：' : 'Bound: '}}${{links}}</div>
       </div>`;
     }}).join('');
   }} else {{
@@ -574,7 +648,7 @@ document.getElementById('hdr-title').textContent = doc.title || 'LogicGraph';
 document.getElementById('hdr-meta').textContent = `${{doc.archetype}} · ${{doc.mode}} · v${{doc.revision}}`;
 const s = analysis.summary;
 const scoreEl = document.getElementById('hdr-score');
-scoreEl.textContent = `Readiness ${{s.readiness_score}}/100 (${{s.errors}}E / ${{s.warnings}}W)`;
+scoreEl.textContent = ZH ? `就绪度 ${{s.readiness_score}}/100（${{s.errors}}错 / ${{s.warnings}}警）` : `Readiness ${{s.readiness_score}}/100 (${{s.errors}}E / ${{s.warnings}}W)`;
 scoreEl.classList.add(s.passed ? 'pass' : 'fail');
 document.getElementById('lint-cnt').textContent = (analysis.issues || []).length;
 document.getElementById('con-cnt').textContent = (doc.constraints || []).length;
